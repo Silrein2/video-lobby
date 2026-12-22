@@ -1,0 +1,87 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+
+    "lock": {
+      ".read": "auth != null",
+      ".write": "auth != null && (!data.exists() || data.child('hostUid').val() === auth.uid || data.child('ended').val() === true || data.child('heartbeatAt').val() < now - 300000)",
+      ".validate": "newData.hasChildren(['code', 'hostUid', 'heartbeatAt']) && newData.child('hostUid').val() === auth.uid",
+      "code": { ".validate": "newData.isString() && newData.val().length === 6" },
+      "hostUid": { ".validate": "newData.isString()" },
+      "heartbeatAt": { ".validate": "newData.isNumber() && newData.val() <= now" },
+      "ended": { ".validate": "newData.isBoolean()" },
+      "$other": { ".validate": false }
+    },
+
+    "lobbies": {
+      "$code": {
+        ".read": "auth != null",
+        ".write": "auth != null && ((!data.exists() && root.child('lock/code').val() === $code && root.child('lock/hostUid').val() === auth.uid) || data.child('hostUid').val() === auth.uid || (!newData.exists() && root.child('lock/hostUid').val() === auth.uid && root.child('lock/code').val() !== $code))",
+        ".validate": "newData.hasChildren(['hostUid', 'status']) && newData.child('hostUid').val() === auth.uid",
+        "hostUid": { ".validate": "!data.exists() || newData.val() === data.val()" },
+        "status": { ".validate": "newData.val() === 'open' || newData.val() === 'ended'" },
+        "createdAt": { ".validate": "newData.isNumber()" },
+        "hostOnline": { ".validate": "newData.isBoolean()" },
+        "hostSeenAt": { ".validate": "newData.isNumber()" },
+        "playback": {
+          ".validate": "newData.hasChildren(['state', 'position', 'updatedAt'])",
+          "state": { ".validate": "newData.val() === 'paused' || newData.val() === 'playing' || newData.val() === 'buffering'" },
+          "position": { ".validate": "newData.isNumber() && newData.val() >= 0" },
+          "rate": { ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() <= 4" },
+          "updatedAt": { ".validate": "newData.isNumber() && newData.val() <= now" },
+          "$other": { ".validate": false }
+        },
+        "video": {
+          ".validate": "newData.hasChildren(['path', 'url', 'name', 'size'])",
+          "path": { ".validate": "newData.val() === 'media/' + auth.uid + '/video'" },
+          "url": { ".validate": "newData.isString() && newData.val().length < 2048" },
+          "name": { ".validate": "newData.isString() && newData.val().length < 512" },
+          "size": { ".validate": "newData.isNumber() && newData.val() <= 10737418240" },
+          "type": { ".validate": "newData.isString()" },
+          "duration": { ".validate": "newData.isNumber() && newData.val() <= 14401" },
+          "$other": { ".validate": false }
+        },
+        "upload": {
+          "name": { ".validate": "newData.isString() && newData.val().length < 512" },
+          "pct": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100" },
+          "$other": { ".validate": false }
+        },
+        "subtitle": {
+          "name": { ".validate": "newData.isString() && newData.val().length < 512" },
+          "format": { ".validate": "newData.isString()" },
+          "count": { ".validate": "newData.isNumber()" },
+          "$other": { ".validate": false }
+        },
+        "$other": { ".validate": false }
+      }
+    },
+
+    "viewers": {
+      "$code": {
+        ".read": "auth != null",
+        ".write": "auth != null && !newData.exists() && root.child('lock/hostUid').val() === auth.uid && root.child('lock/code').val() !== $code",
+        "$uid": {
+          ".write": "auth != null && auth.uid === $uid && (!newData.exists() || root.child('lobbies/' + $code + '/status').val() === 'open')",
+          "joinedAt": { ".validate": "newData.isNumber()" },
+          "ready": { ".validate": "newData.isBoolean()" },
+          "$other": { ".validate": false }
+        }
+      }
+    },
+
+    "subtitles": {
+      "$code": {
+        ".read": "auth != null",
+        ".write": "auth != null && (root.child('lobbies/' + $code + '/hostUid').val() === auth.uid || (!newData.exists() && root.child('lock/hostUid').val() === auth.uid && root.child('lock/code').val() !== $code))",
+        "$i": {
+          ".validate": "newData.hasChildren(['s', 'e', 't'])",
+          "s": { ".validate": "newData.isNumber()" },
+          "e": { ".validate": "newData.isNumber()" },
+          "t": { ".validate": "newData.isString() && newData.val().length < 2000" },
+          "$other": { ".validate": false }
+        }
+      }
+    }
+  }
+}
