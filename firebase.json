@@ -1,5 +1,6 @@
 {
   "hosting": {
+    "site": "silrein-video-lobby",
     "public": "dist",
     "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
     "rewrites": [{ "source": "**", "destination": "/index.html" }],

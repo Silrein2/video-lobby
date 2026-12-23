@@ -7,6 +7,8 @@ import { ensureSignedIn } from '../firebase.js'
 import { startServerClock, serverNow, watchLock, lockBlocks, createLobby, LobbyBusyError } from '../lib/lobby.js'
 import { LOCK_STALE_MS } from '../constants.js'
 import HostRoom from '../components/HostRoom.vue'
+import ConnectError from '../components/ConnectError.vue'
+import { useLoadTimeout, describeConnectError } from '../lib/watchdog.js'
 
 const props = defineProps({ code: { type: String, default: '' } })
 const router = useRouter()
@@ -14,6 +16,7 @@ const router = useRouter()
 const uid = ref('')
 const lock = ref(undefined) // undefined = not loaded yet
 const error = ref('')
+const connectError = ref(null) // { message, code } when sign-in / first load fails
 const creating = ref(false)
 const now = ref(Date.now())
 let stopLock = null
@@ -27,9 +30,10 @@ onMounted(async () => {
     stopLock = watchLock((l) => { lock.value = l })
     clock = setInterval(() => { now.value = Date.now() }, 5000)
   } catch (err) {
-    error.value = err.message || String(err)
+    connectError.value = { message: describeConnectError(err), code: err?.code || '' }
   }
 })
+const lockTimedOut = useLoadTimeout(() => !connectError.value && lock.value === undefined)
 onBeforeUnmount(() => { stopLock?.(); clearInterval(clock) })
 
 const mineActive = computed(() => lock.value && !lock.value.ended && lock.value.hostUid === uid.value)
@@ -55,7 +59,9 @@ async function create() {
 </script>
 
 <template>
-  <HostRoom v-if="props.code && uid" :key="props.code" :code="props.code.toUpperCase()" :uid="uid" />
+  <div v-if="connectError" class="page"><ConnectError :message="connectError.message" :code="connectError.code" /></div>
+  <div v-else-if="lockTimedOut" class="page"><ConnectError code="timeout/lock" /></div>
+  <HostRoom v-else-if="props.code && uid" :key="props.code" :code="props.code.toUpperCase()" :uid="uid" />
 
   <div v-else class="page center">
     <div class="card narrow stack">

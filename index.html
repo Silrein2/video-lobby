@@ -10,6 +10,30 @@
   </head>
   <body>
     <div id="app"></div>
+
+    <!-- Boot check (plain ES5, runs on any browser): if the app hasn't started after a while,
+         show a readable message instead of a blank page, with details to report. -->
+    <div id="boot-fallback" hidden style="max-width:440px;margin:12vh auto;padding:18px;border:1px solid #2b2f3a;border-radius:12px;background:#171920;color:#ecedf1;font:15px/1.5 system-ui,-apple-system,sans-serif">
+      <h1 style="font-size:1.3rem;margin:0 0 8px">This page couldn't start</h1>
+      <p style="margin:0 0 10px;color:#9a9fad">Your browser may be too old for this site. Update to the latest iOS / iPadOS (Settings → General → Software Update), or open the link in another browser or device.</p>
+      <button onclick="location.reload()" style="font:inherit;font-weight:600;padding:10px 16px;border-radius:10px;border:0;background:#f5b942;color:#1b1405">Retry</button>
+      <p id="boot-details" style="margin:12px 0 0;font:11px/1.4 ui-monospace,Menlo,monospace;color:#5c6170;word-break:break-word"></p>
+    </div>
+    <noscript><p style="color:#ecedf1;text-align:center;margin-top:20vh">Please enable JavaScript to use this site.</p></noscript>
+    <script>
+      (function () {
+        var errors = [];
+        window.addEventListener('error', function (e) { if (e && e.message) errors.push(e.message); });
+        setTimeout(function () {
+          if (window.__appStarted) return;
+          var box = document.getElementById('boot-fallback');
+          if (!box) return;
+          box.hidden = false;
+          document.getElementById('boot-details').textContent =
+            (errors.length ? errors[0] + ' | ' : '') + navigator.userAgent;
+        }, 12000);
+      })();
+    </script>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

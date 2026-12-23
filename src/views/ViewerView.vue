@@ -15,6 +15,8 @@ import {
   PLAYBACK, LOBBY_STATUS, VIEWER_SYNC_TICK_MS, DEFAULT_VOLUME, DEFAULT_SUBTITLES_ON, HARD_SEEK_LEAD_S, HARD_SEEK_LEAD_MAX_S,
 } from '../constants.js'
 import SubtitleOverlay from '../components/SubtitleOverlay.vue'
+import ConnectError from '../components/ConnectError.vue'
+import { useLoadTimeout, describeConnectError } from '../lib/watchdog.js'
 
 const props = defineProps({ code: { type: String, required: true } })
 const code = computed(() => normalizeCode(props.code))
@@ -23,6 +25,7 @@ const lobby = ref(undefined)
 const lock = ref(undefined)
 const cues = ref([])
 const connError = ref('')
+const connErrorCode = ref('')
 
 const videoEl = ref(null)
 const wrapEl = ref(null)
@@ -57,9 +60,11 @@ const unsubs = []
 
 // ---------- lobby state ----------
 
+const loadTimedOut = useLoadTimeout(() => !connError.value && (lobby.value === undefined || lock.value === undefined))
+
 const state = computed(() => {
   if (connError.value) return 'error'
-  if (lobby.value === undefined || lock.value === undefined) return 'loading'
+  if (lobby.value === undefined || lock.value === undefined) return loadTimedOut.value ? 'timeout' : 'loading'
   if (!lobby.value) return 'notfound'
   if (lobby.value.status === LOBBY_STATUS.ENDED || (lock.value && lock.value.code !== code.value)) return 'ended'
   return 'ok'
@@ -102,11 +107,15 @@ onMounted(async () => {
   try {
     await ensureSignedIn()
     startServerClock()
-    unsubs.push(watchLobby(code.value, (l, err) => { if (err) connError.value = err.message; else lobby.value = l }))
+    unsubs.push(watchLobby(code.value, (l, err) => {
+      if (err) { connError.value = describeConnectError(err); connErrorCode.value = err.code || '' }
+      else lobby.value = l
+    }))
     unsubs.push(watchLock((l) => { lock.value = l }))
     unsubs.push(watchSubtitles(code.value, (c) => { cues.value = c }))
   } catch (err) {
-    connError.value = err.message || String(err)
+    connError.value = describeConnectError(err)
+    connErrorCode.value = err?.code || ''
   }
   ticker = setInterval(applySync, VIEWER_SYNC_TICK_MS)
 })
@@ -319,7 +328,8 @@ const progressPct = computed(() => (duration.value ? Math.min(100, (currentTime.
       </header>
 
       <div v-if="state === 'loading'" class="card narrow status-card">Connecting to lobby <span class="mono">{{ code }}</span>…</div>
-      <div v-else-if="state === 'error'" class="card narrow status-card stack"><h1>Connection problem</h1><div class="notice err">{{ connError }}</div></div>
+      <ConnectError v-else-if="state === 'error'" :message="connError" :code="connErrorCode" />
+      <ConnectError v-else-if="state === 'timeout'" code="timeout/lobby" />
       <div v-else-if="state === 'notfound'" class="card narrow status-card stack">
         <h1>Lobby not found</h1>
         <p class="muted">Check the code <span class="mono">{{ code }}</span> and try again.</p>

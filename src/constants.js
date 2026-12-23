@@ -35,6 +35,10 @@ export const HARD_SEEK_LEAD_MAX_S = 3
 export const DEFAULT_VOLUME = 0.5
 export const DEFAULT_SUBTITLES_ON = true
 
+// Connection watchdogs: show an error + Retry instead of an endless "Connecting…"
+export const AUTH_TIMEOUT_MS = 15_000
+export const CONNECT_TIMEOUT_MS = 20_000
+
 // Upload progress publish throttle (so viewers see "Host is uploading… 45%")
 export const UPLOAD_PROGRESS_PUBLISH_MS = 2_000
 

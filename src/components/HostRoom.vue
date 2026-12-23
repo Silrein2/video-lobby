@@ -11,11 +11,16 @@ import { decodeSubtitleBytes, detectFormat, parseSubtitles } from '../lib/subtit
 import { expectedPosition, formatTime } from '../lib/sync.js'
 import { joinUrl } from '../lib/code.js'
 import {
+  elementFullscreenSupported, requestElementFullscreen, exitElementFullscreen, currentFullscreenElement,
+} from '../lib/platform.js'
+import {
   PLAYBACK, LOBBY_STATUS, LOCK_HEARTBEAT_MS, HOST_PLAYBACK_HEARTBEAT_MS, UPLOAD_PROGRESS_PUBLISH_MS,
   MAX_SUBTITLE_BYTES, SUBTITLE_EXTENSIONS,
 } from '../constants.js'
 import QrCode from './QrCode.vue'
 import SubtitleOverlay from './SubtitleOverlay.vue'
+import ConnectError from './ConnectError.vue'
+import { useLoadTimeout } from '../lib/watchdog.js'
 
 const props = defineProps({ code: { type: String, required: true }, uid: { type: String, required: true } })
 const router = useRouter()
@@ -25,6 +30,7 @@ const lock = ref(undefined)
 const viewers = ref({})
 const cues = ref([])
 const videoEl = ref(null)
+const playerEl = ref(null)
 const showSubs = ref(true)
 const copied = ref(false)
 
@@ -47,6 +53,8 @@ watch(state, (s) => {
   if (s !== 'ok' && s !== 'loading' && stopPresence) { stopPresence(); stopPresence = null }
 }, { immediate: true })
 
+const loadTimedOut = useLoadTimeout(() => state.value === 'loading')
+
 const viewerList = computed(() => Object.values(viewers.value || {}))
 const readyCount = computed(() => viewerList.value.filter((v) => v.ready).length)
 const link = computed(() => joinUrl(props.code))
@@ -57,14 +65,61 @@ onMounted(() => {
   unsubs.push(watchViewers(props.code, (v) => { viewers.value = v }))
   unsubs.push(watchSubtitles(props.code, (c) => { cues.value = c }))
   window.addEventListener('beforeunload', onBeforeUnload)
+  document.addEventListener('fullscreenchange', onFsChange)
+  document.addEventListener('webkitfullscreenchange', onFsChange)
 })
 onBeforeUnmount(() => {
   unsubs.forEach((u) => u())
+  document.removeEventListener('fullscreenchange', onFsChange)
+  document.removeEventListener('webkitfullscreenchange', onFsChange)
+  clearTimeout(pointerTimer)
   stopPresence?.()
   clearInterval(playbackBeat)
   window.removeEventListener('beforeunload', onBeforeUnload)
   if (localUrl.value) URL.revokeObjectURL(localUrl.value)
 })
+
+// ---------- fullscreen ----------
+// The browser's own fullscreen only enlarges <video>, leaving our subtitle layer behind.
+// So we always fullscreen the whole .player box (video + subtitles) instead.
+
+const canFullscreen = elementFullscreenSupported()
+const isFullscreen = ref(false)
+const pointerActive = ref(false)
+const hostPaused = ref(true)
+let pointerTimer = null
+
+function toggleFullscreen() {
+  if (currentFullscreenElement()) exitElementFullscreen()
+  else if (playerEl.value) requestElementFullscreen(playerEl.value).catch(() => {})
+}
+
+function onFsChange() {
+  const el = currentFullscreenElement()
+  if (el && el === videoEl.value) {
+    // Entered via double-click or a browser that ignores controlslist: swap to the whole player.
+    exitElementFullscreen()
+      .then(() => requestElementFullscreen(playerEl.value))
+      .catch(() => {})
+    return
+  }
+  isFullscreen.value = Boolean(el && el === playerEl.value)
+}
+
+// Safari (macOS) uses its own video fullscreen mode; redirect it the same way.
+function onWebkitBeginFullscreen() {
+  const v = videoEl.value
+  v?.webkitExitFullscreen?.()
+  if (canFullscreen && playerEl.value) requestElementFullscreen(playerEl.value).catch(() => {})
+}
+
+// While the browser's controls are showing in fullscreen, raise subtitles above them.
+function onPlayerPointer() {
+  pointerActive.value = true
+  clearTimeout(pointerTimer)
+  pointerTimer = setTimeout(() => { pointerActive.value = false }, 2500)
+}
+const liftSubs = computed(() => isFullscreen.value && (hostPaused.value || pointerActive.value))
 
 function onBeforeUnload(e) {
   if (upload.value?.active) { e.preventDefault(); e.returnValue = '' }
@@ -187,6 +242,7 @@ function pub(stateName) {
 }
 
 function onPlaying() {
+  hostPaused.value = false
   pub(PLAYBACK.PLAYING)
   clearInterval(playbackBeat)
   playbackBeat = setInterval(() => {
@@ -195,6 +251,7 @@ function onPlaying() {
   }, HOST_PLAYBACK_HEARTBEAT_MS)
 }
 function onPause() {
+  hostPaused.value = true
   clearInterval(playbackBeat)
   pub(PLAYBACK.PAUSED)
 }
@@ -249,7 +306,8 @@ const fmtSize = (b) => (b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(2)} GB` : `$
         <span class="pill"><span class="dot" :class="state === 'ok' ? 'ok' : 'warn'" />Host · <span class="mono">{{ code }}</span></span>
       </header>
 
-      <div v-if="state === 'loading'" class="card">Loading lobby…</div>
+      <ConnectError v-if="state === 'loading' && loadTimedOut" code="timeout/host-room" />
+      <div v-else-if="state === 'loading'" class="card">Loading lobby…</div>
 
       <div v-else-if="state !== 'ok'" class="card narrow stack">
         <template v-if="state === 'notfound'"><h1>Lobby not found</h1><p class="muted">It may have been replaced by a newer lobby.</p></template>
@@ -263,12 +321,19 @@ const fmtSize = (b) => (b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(2)} GB` : `$
       <div v-else class="grid">
         <!-- Player + uploads -->
         <section class="stack">
-          <div class="player">
+          <div
+            ref="playerEl"
+            class="player"
+            :class="{ fs: isFullscreen }"
+            @pointermove="onPlayerPointer"
+            @pointerdown="onPlayerPointer"
+          >
             <video
               v-show="playerSrc"
               ref="videoEl"
               :src="playerSrc || undefined"
               controls
+              controlslist="nofullscreen"
               playsinline
               preload="auto"
               disablepictureinpicture
@@ -278,8 +343,19 @@ const fmtSize = (b) => (b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(2)} GB` : `$
               @seeked="onSeeked"
               @ratechange="onRateChange"
               @loadedmetadata="onLoadedMetadata"
+              @webkitbeginfullscreen="onWebkitBeginFullscreen"
             />
-            <SubtitleOverlay v-if="playerSrc" :video="videoEl" :cues="cues" :enabled="showSubs" />
+            <SubtitleOverlay v-if="playerSrc" :video="videoEl" :cues="cues" :enabled="showSubs" :large="isFullscreen" :lift="liftSubs" />
+            <button
+              v-if="playerSrc && canFullscreen"
+              class="fs-btn"
+              :aria-label="isFullscreen ? 'Exit fullscreen' : 'Fullscreen'"
+              :title="isFullscreen ? 'Exit fullscreen' : 'Fullscreen (keeps subtitles)'"
+              @click="toggleFullscreen"
+            >
+              <svg v-if="!isFullscreen" viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M4 4h6v2H6v4H4V4zm10 0h6v6h-2V6h-4V4zM4 14h2v4h4v2H4v-6zm14 0h2v6h-6v-2h4v-4z"/></svg>
+              <svg v-else viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M8 4h2v6H4V8h4V4zm6 0h2v4h4v2h-6V4zM4 14h6v6H8v-4H4v-2zm10 0h6v2h-4v4h-2v-6z"/></svg>
+            </button>
             <div v-if="!playerSrc" class="placeholder">
               <template v-if="upload?.active">
                 <p>Uploading <b>{{ upload.name }}</b></p>
@@ -369,6 +445,15 @@ const fmtSize = (b) => (b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(2)} GB` : `$
 @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
 .player { position: relative; background: #000; border-radius: var(--radius); overflow: hidden; aspect-ratio: 16 / 9; }
 .player video { width: 100%; height: 100%; display: block; object-fit: contain; background: #000; }
+.player.fs { border-radius: 0; aspect-ratio: auto; width: 100vw; height: 100vh; }
+.fs-btn {
+  position: absolute; top: 10px; right: 10px; z-index: 5; display: grid; place-items: center;
+  width: 40px; height: 40px; border-radius: 10px; border: 0; cursor: pointer;
+  background: rgba(0, 0, 0, 0.55); color: #fff; opacity: 0.75; transition: opacity 0.2s;
+}
+.fs-btn:hover { opacity: 1; }
+.player.fs .fs-btn { opacity: 0; }
+.player.fs:hover .fs-btn, .player.fs .fs-btn:focus-visible { opacity: 0.85; }
 .placeholder { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; padding: 24px; gap: 6px; background: var(--panel); text-align: center; }
 .placeholder .progress { max-width: 360px; width: 100%; margin: 6px auto; }
 .join { align-items: center; text-align: center; }
